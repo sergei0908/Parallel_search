@@ -7,5 +7,5 @@
 #include "parallel_search.h"
 
 std::vector<std::size_t> sequential_search(
-    const std::vector<std::string> &data,
+    const std::string &text,
     const std::string &pattern);

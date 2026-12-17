@@ -1,99 +1,81 @@
-#include <iostream>
-#include <vector>
-#include <string>
-#include <chrono>
-#include <algorithm>
-#include <cstdlib>
-
 #include "search.hpp"
 
-using namespace std;
-using namespace std::chrono;
+#include <algorithm>
+#include <chrono>
+#include <iomanip>
+#include <iostream>
+#include <random>
 
-//массив случайных строк
-vector<string> make_data(int n, string pattern) {
-    srand(42);
-    vector<string> data;
-
-    for (int i = 0; i < n; i++) {
-        string s = "";
-        for (int j = 0; j < 100; j++) {
-            char c = 'a' + rand() % 26;
-            s = s + c;
-        }
-
-        if (rand() % 20 == 0) {
-            s = s + pattern;
-        }
-
-        data.push_back(s);
+static std::string make_text(std::size_t size, const std::string &pattern) {
+    std::mt19937 random(42);
+    std::string text(size, 'a');
+    for (char &ch : text) {
+        ch = static_cast<char>('a' + random() % 26);
     }
 
-    return data;
+    const std::size_t stride = 4096;
+    for (std::size_t i = stride / 2; i + pattern.size() <= text.size(); i += stride) {
+        text.replace(i, pattern.size(), pattern);
+    }
+    return text;
 }
 
-//находит медиану (среднее по порядку число)
-double get_median(vector<double> times) {
-    sort(times.begin(), times.end());
+static double median(std::vector<double> times) {
+    std::sort(times.begin(), times.end());
     return times[times.size() / 2];
 }
 
 int main() {
-    int sizes[4] = {10000, 100000, 500000, 1000000};
-    int threads[4] = {1, 2, 4, 8};
+    using Clock = std::chrono::steady_clock;
+    using Milliseconds = std::chrono::duration<double, std::milli>;
 
-    string pattern = "abcde";
-    int runs = 5;
+    const std::size_t sizes[] = {64 * 1024, 1024 * 1024, 8 * 1024 * 1024, 32 * 1024 * 1024};
+    const std::size_t thread_counts[] = {1, 2, 4, 8, 0};
+    const std::string pattern = "abcde";
+    const int runs = 5;
 
-    for (int i = 0; i < 4; i++) {
-        int n = sizes[i];
-        cout << "-----------------------------" << endl;
-        cout << "Размер массива: " << n << endl;
+    std::cout << std::fixed << std::setprecision(3);
+    for (std::size_t size : sizes) {
+        const std::string text = make_text(size, pattern);
+        const auto expected = sequential_search(text, pattern);
+        std::cout << "\nРазмер текста " << size << " байт, совпадений "
+                  << expected.size() << '\n';
 
-        vector<string> data = make_data(n, pattern);
-
-        //замер последовательного поиска
-        vector<double> seq_times;
-        vector<size_t> seq_res;
-
-        for (int r = 0; r < runs; r++) {
-            auto start = steady_clock::now();
-            seq_res = sequential_search(data, pattern);
-            auto end = steady_clock::now();
-
-            double ms = duration<double, milli>(end - start).count();
-            seq_times.push_back(ms);
+        std::vector<double> sequential_times;
+        for (int run = 0; run < runs; ++run) {
+            const auto start = Clock::now();
+            const auto result = sequential_search(text, pattern);
+            const auto end = Clock::now();
+            sequential_times.push_back(Milliseconds(end - start).count());
+            if (result != expected) {
+                std::cerr << "Результат последовательного поиска изменился\n";
+                return 1;
+            }
         }
 
-        double seq_median = get_median(seq_times);
-        cout << "Последовательный: " << seq_median << " мс" << endl;
+        const double sequential_ms = median(sequential_times);
+        std::cout << "Последовательно " << sequential_ms << " мс\n";
 
-        //замер параллельного поиска (1, 2, 4, 8 потоков)
-        for (int j = 0; j < 4; j++) {
-            int t = threads[j];
-            vector<double> par_times;
-            vector<size_t> par_res;
-
-            for (int r = 0; r < runs; r++) {
-                auto start = steady_clock::now();
-                par_res = parallel_search(data, pattern, t);
-                auto end = steady_clock::now();
-
-                double ms = duration<double, milli>(end - start).count();
-                par_times.push_back(ms);
+        for (std::size_t threads : thread_counts) {
+            std::vector<double> parallel_times;
+            const std::string mode = threads == 0 ? "авто" : std::to_string(threads);
+            for (int run = 0; run < runs; ++run) {
+                const auto start = Clock::now();
+                const auto result = parallel_search_text(text, pattern, threads);
+                const auto end = Clock::now();
+                parallel_times.push_back(Milliseconds(end - start).count());
+                if (result != expected) {
+                    std::cerr << "Результаты поиска различаются. Режим " << mode << '\n';
+                    return 1;
+                }
             }
 
-            double par_median = get_median(par_times);
-            double speedup = seq_median / par_median;
-
-            cout << "Потоков " << t << ": " << par_median << " мс | ускорение: " << speedup << "x";
-
-            if (par_res != seq_res) {
-                cout << " (ОШИБКА: результаты не совпали!)";
+            const double parallel_ms = median(parallel_times);
+            std::cout << "Потоков " << mode << " | " << parallel_ms << " мс";
+            if (parallel_ms > 0) {
+                std::cout << " | ускорение " << sequential_ms / parallel_ms << 'x';
             }
-            cout << endl;
+            std::cout << '\n';
         }
     }
-
-    return 0;
 }

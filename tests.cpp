@@ -1,115 +1,65 @@
-#include <iostream>
-#include <string>
-#include <cstdlib>
-
 #include "search.hpp"
 
-using namespace std;
+#include <iostream>
+#include <random>
 
 static int failed = 0;
 
-static void check(const string &name, const vector<size_t> &actual, const vector<size_t> expected)
-{
-    if (actual == expected)
-    {
-        cout << "[OK] " << name << "\n";
-    }
-    else
-    {
-        cout << "[FAIL] " << name << "\n";
+static void check(const std::string &name, const std::vector<std::size_t> &actual,
+                  const std::vector<std::size_t> &expected) {
+    if (actual == expected) {
+        std::cout << "[OK] " << name << '\n';
+    } else {
+        std::cout << "[FAIL] " << name << '\n';
         ++failed;
     }
 }
 
-static void test_basic()
-{
-    vector<string> data = {"apple", "banana", "cherry", "pineapple"};
-    check("поиск в нескольких строках", sequential_search(data, "apple"), {0, 3});
+static void test_case(const std::string &name, const std::string &text,
+                      const std::string &pattern, const std::vector<std::size_t> &expected) {
+    check(name + " (последовательно)", sequential_search(text, pattern), expected);
+    check(name + " (2 потока)", parallel_search_text(text, pattern, 2), expected);
 }
 
-static void test_empty_array()
-{
-    vector<string> data;
-    check("пустой массив", sequential_search(data, "abc"), {});
-}
+int main() {
+    test_case("несколько совпадений", "abc xyz abc", "abc", {0, 8});
+    test_case("пустой текст", "", "abc", {});
+    test_case("пустая подстрока", "abc", "", {});
+    test_case("нет совпадений", "abc", "z", {});
+    test_case("подстрока длиннее текста", "abc", "abcd", {});
+    test_case("совпадение на стыке", "xxabcdyy", "abcd", {2});
+    test_case("перекрывающиеся совпадения", "aaaaaa", "aaa", {0, 1, 2, 3});
+    test_case("совпадение в конце", "xxabc", "abc", {2});
+    test_case("подстрока длиной в один байт", "aba", "a", {0, 2});
 
-static void test_empty_pattern()
-{
-    vector<string> data = {"a", "", "xyz"};
-    check("пустая подстрока", sequential_search(data, ""), {0, 1, 2});
-}
+    check("потоков больше, чем возможных начал",
+          parallel_search_text("abc", "abc", 8), {0});
 
-static void test_no_matches()
-{
-    vector<string> data = {"cat", "dog", "bird"};
-    check("нет совпадений", sequential_search(data, "fish"), {});
-}
+    std::string large_text(2 * 1024 * 1024, 'x');
+    const std::size_t middle = large_text.size() / 2;
+    large_text.replace(middle - 2, 4, "abcd");
+    check("автовыбор потоков на большом тексте",
+          parallel_search_text(large_text, "abcd"), {middle - 2});
 
-static void test_multiple_occurrences()
-{
-    vector<string> data = {"abababab", "xyz", "aab"};
-    check("несколько вхождений в одной строке", sequential_search(data, "ab"), {0, 2});
-}
-
-static void test_pattern_longer_than_string()
-{
-    vector<string> data = {"ab", "abc", "abcdef"};
-    check("подстрока длиннее строки", sequential_search(data, "abcd"), {2});
-}
-
-static vector<string> make_data(size_t count, unsigned seed)
-{
-    srand(seed);
-    const string alphabet = "abc";
-    const size_t max_len = 30;
-    vector<string> result;
-    result.reserve(count);
-    for (size_t i = 0; i < count; ++i)
-    {
-        size_t len = static_cast<size_t>(rand()) % (max_len + 1);
-        string s;
-        for (size_t j = 0; j < len; ++j)
-        {
-            s += alphabet[rand() % alphabet.size()];
+    std::mt19937 random(42);
+    const std::size_t sizes[] = {7, 100, 10000, 10001};
+    const std::size_t thread_counts[] = {1, 2, 4, 8};
+    for (std::size_t size : sizes) {
+        std::string text(size, 'a');
+        for (char &ch : text) {
+            ch = static_cast<char>('a' + random() % 3);
         }
-        result.push_back(s);
-    }
-    return result;
-}
 
-static void compare(const vector<string> &data, const string &pattern, size_t threads)
-{
-    vector<size_t> sequential_result = sequential_search(data, pattern);
-    vector<size_t> parallel_result = parallel_search(data, pattern, threads);
-    string name = " Размер массива: " + to_string(data.size()) + " Подстрока: " + pattern + " Число потоков: " + to_string(threads);
-    check(name, parallel_result, sequential_result);
-}
-
-int main()
-{
-    std::vector<std::size_t> sizes = {0, 1, 7, 100, 10000, 10001};
-    std::vector<std::size_t> threads = {1, 2, 4, 8};
-    std::vector<std::string> patterns = {"", "a", "ab", "abc", "zzz"};
-
-    test_basic();
-    test_empty_array();
-    test_empty_pattern();
-    test_no_matches();
-    test_multiple_occurrences();
-    test_pattern_longer_than_string();
-    for (const auto &size : sizes)
-    {
-        vector<string> data = make_data(size, 42);
-        for (const auto &thread_count : threads)
-        {
-            for (const auto &pattern : patterns)
-            {
-                compare(data, pattern, thread_count);
+        for (const std::string pattern : {"a", "ab", "abc", "zzz"}) {
+            const auto expected = sequential_search(text, pattern);
+            for (std::size_t threads : thread_counts) {
+                const std::string name = "байт " + std::to_string(size) +
+                    ", подстрока " + pattern + ", потоков " + std::to_string(threads);
+                check(name, parallel_search_text(text, pattern, threads), expected);
             }
         }
     }
 
     std::cout << (failed == 0 ? "Все тесты пройдены\n" : "Есть упавшие тесты\n");
-
     return failed == 0 ? 0 : 1;
 }
